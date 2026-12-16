@@ -161,6 +161,7 @@ textarea{ min-height:96px; font-size:12px; font-family:ui-monospace,Menlo,Consol
     </div>
   </header>
   <div id="warn" class="warn" hidden></div>
+  <div id="bfMsg" class="msg" hidden style="margin:0 0 12px"></div>
 
   <div class="layout">
     <section aria-label="月曆">
@@ -674,6 +675,81 @@ function pullSync(isAuto){
     })
     .catch(function(){ setSyncMsg(isAuto?'':'雲端讀取失敗,請確認網址與金鑰'); });
 }
+/* ---------- 開啟時自動補抓缺漏日 ----------
+   原因:每日損益 = 當日收盤 - 「上一個有記價日」的收盤。隔幾天沒開,中間幾天沒有價格,
+   隔天會把好幾天的漲跌算成一天,前幾天則是空白。所以打開時,從「最後一個有記價的日子」之後
+   到「目前選取日」之前的每個平日,自動向轉接站補抓收盤價(台股、美股/英股、匯率)。
+   規則:只補「還沒有數字」的格子,不覆蓋手動輸入;休市/查無資料的日子會自然略過;
+   最多回溯 14 天(更早的請自己手動補);選取日當天仍由 autoFetchToday 負責。 */
+var BF_MAX_DAYS=14;
+function bfShow(t,hideMs){
+  var el=$('#bfMsg'); if(!el) return;
+  if(!t){ el.hidden=true; el.textContent=''; return; }
+  el.hidden=false; el.textContent=t;
+  clearTimeout(bfShow.t);
+  if(hideMs) bfShow.t=setTimeout(function(){ el.hidden=true; },hideMs);
+}
+function backfillDay(d,px){
+  var d8=d.replace(/-/g,''), filled=0;
+  var needTW=[], needUS=[], needFx=false;
+  state.holdings.forEach(function(h){
+    var started=h.lots.some(function(l){return l.date<=d;});
+    if(!started) return;
+    var has=state.prices[d]&&typeof state.prices[d][h.id]==='number';
+    if(h.market==='US') needFx=true;
+    if(has) return;
+    if(h.market==='TW') needTW.push(h); else if(h.ySymbol) needUS.push(h);
+  });
+  if(state.fx[d]!=null) needFx=false;
+  function setPx(h,v){ state.prices[d]=state.prices[d]||{}; state.prices[d][h.id]=v; filled++; }
+  var jobs=[];
+  if(needTW.length) jobs.push(
+    fetch(px+'/tw?date='+d8).then(function(r){ return r.ok?r.json():null; }).then(function(list){
+      if(!Array.isArray(list)||!list.length||parseROC(list[0].Date)!==d) return;
+      var map={}; list.forEach(function(r){ if(r&&r.Code) map[r.Code]=r; });
+      needTW.forEach(function(h){ var rec=map[h.symbol], v=rec?num(rec.ClosingPrice):null; if(v!=null) setPx(h,v); });
+    }).catch(function(){})
+  );
+  if(needUS.length){
+    var syms=needUS.map(function(h){return h.ySymbol;}).filter(function(x,i,a){return a.indexOf(x)===i;});
+    jobs.push(
+      fetch(px+'/us?symbols='+encodeURIComponent(syms.join(','))+'&date='+d8).then(function(r){ return r.ok?r.json():null; }).then(function(map){
+        if(!map) return;
+        needUS.forEach(function(h){ var rec=map[h.ySymbol]; if(rec&&rec.status==='ok'&&typeof rec.price==='number') setPx(h,rec.price); });
+      }).catch(function(){})
+    );
+  }
+  if(needFx) jobs.push(
+    fetch(px+'/fx?date='+d8).then(function(r){ return r.ok?r.json():null; }).then(function(j){
+      if(j&&j.status==='ok'&&typeof j.price==='number'&&state.fx[d]==null){ state.fx[d]=j.price; filled++; }
+    }).catch(function(){})
+  );
+  return Promise.all(jobs).then(function(){ return filled; });
+}
+function autoBackfill(){
+  var px=state.settings.proxyUrl;
+  if(!px||!state.holdings.length) return Promise.resolve();
+  var recorded=Object.keys(state.prices).sort();
+  if(!recorded.length) return Promise.resolve();
+  var end=ui.sel, start=addDays(recorded[recorded.length-1],1), floor=addDays(end,-BF_MAX_DAYS);
+  if(start<floor) start=floor;
+  var days=[];
+  for(var d=start; d<end; d=addDays(d,1)){ var wd=parse(d).getDay(); if(wd!==0&&wd!==6) days.push(d); }
+  if(!days.length) return Promise.resolve();
+  bfShow('正在補抓缺漏日的收盤價…');
+  var done=[], i=0;
+  function next(){
+    if(i>=days.length) return Promise.resolve();
+    var day=days[i++];
+    return backfillDay(day,px).then(function(n){ if(n>0) done.push(day); }).then(next);
+  }
+  return next().then(function(){
+    if(done.length){
+      dirty(); persist(); renderAll();
+      bfShow('已自動補抓缺漏日:'+done.map(md).join('、')+'(休市或查無資料的日子已略過)',15000);
+    } else bfShow('');
+  },function(){ bfShow(''); });
+}
 function autoFetchToday(){
   if(!state.settings.proxyUrl) return;
   var tw=document.querySelector('[data-act="fetchtw"]'); if(tw) fetchTWClose(tw);
@@ -859,7 +935,7 @@ $('#wipe').addEventListener('click',function(){
 /* ---------- init ---------- */
 setSel(snapWeekday(ymd(new Date()),-1));
 renderAll();
-pullSync(true).then(autoFetchToday);
+pullSync(true).then(autoBackfill).then(autoFetchToday);
 })();
 </script>
 </body>
