@@ -1120,7 +1120,13 @@ function parseSheet(rows, sheetName) {
   // 分頁名稱應為 6 碼數字，如 202603
   const monthMatch = sheetName.match(/(\d{6})/);
   if (!monthMatch) return null;
-  const month = monthMatch[1];
+  // 分頁月份是「下個月」：202604 分頁是在 3/31 或 4/1 建立，放的是 3 月底的結算。
+  // 所以實際結算月份 = 分頁月份 - 1 個月（202701 → 202612，202601 → 202512）。
+  const tabYear = parseInt(monthMatch[1].slice(0, 4), 10);
+  const tabMon  = parseInt(monthMatch[1].slice(4, 6), 10);
+  const month = tabMon === 1
+    ? `${tabYear - 1}12`
+    : `${tabYear}${String(tabMon - 1).padStart(2, '0')}`;
 
   const getVal = (keyword, rows) => {
     for (const row of rows) {
