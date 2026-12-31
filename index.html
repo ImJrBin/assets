@@ -1082,16 +1082,19 @@ async function gFetch(url) {
 
 // ── 找資料夾下所有 Balance Sheet 試算表 ──
 async function findFiles() {
-  // 從 2021 年開始載入，減少 loading 時間
-  // 2013~2020 的歷史資料格式較舊，解析容易出錯且拖慢速度
-  const START_YEAR = 2021;
+  // 只載入 2022~2027 年的檔案，減少 loading 時間
+  // 2021 以前的歷史資料格式較舊，解析容易出錯且拖慢速度
+  const START_YEAR = 2022;
+  const END_YEAR = 2027;
   const q = encodeURIComponent(`title contains 'Balance Sheet' and '${FOLDER_ID}' in parents and mimeType='application/vnd.google-apps.spreadsheet' and trashed=false`);
   const data = await gFetch(`https://www.googleapis.com/drive/v2/files?q=${q}&maxResults=50&fields=items(id,title)`);
   const all = data.items || [];
-  // 過濾出 2021 年（含）以後的檔案
+  // 過濾出 START_YEAR~END_YEAR 年的檔案
   return all.filter(f => {
     const m = f.title.match(/(\d{4})/);
-    return m ? parseInt(m[1]) >= START_YEAR : false;
+    if (!m) return false;
+    const y = parseInt(m[1]);
+    return y >= START_YEAR && y <= END_YEAR;
   });
 }
 
@@ -1272,7 +1275,9 @@ async function loadAllData() {
 
     allData = results
       .filter(r => r && r.net !== 0)
-      .sort((a, b) => a.month.localeCompare(b.month));
+      .sort((a, b) => a.month.localeCompare(b.month))
+      // 同月份若重複讀到（例如有副本檔），只保留一筆，避免「上個月增加了 0萬」
+      .filter((r, i, arr) => i === arr.findLastIndex(x => x.month === r.month));
 
     if (!allData.length) throw new Error('解析後無有效資料');
 
