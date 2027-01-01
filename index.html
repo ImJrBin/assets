@@ -101,6 +101,18 @@
     font-weight: 500; cursor: pointer; transition: opacity .15s;
   }
   .btn-save:hover { opacity: .85; }
+  .login-err {
+    display: none;
+    max-width: 420px;
+    width: 100%;
+    background: rgba(240,96,96,.08);
+    border: 1px solid rgba(240,96,96,.3);
+    border-radius: var(--r-sm);
+    padding: 10px 14px;
+    color: var(--red);
+    font-size: 12px;
+    text-align: center;
+  }
 
   /* ── 載入畫面 ── */
   #loadingScreen {
@@ -518,6 +530,7 @@
 
 <!-- ══ 登入畫面 ══ -->
 <div id="loginScreen">
+  <div id="loginErr" class="login-err"></div>
   <div class="login-card">
     <h1>家庭資產負債儀表板</h1>
     <!-- 已移除的說明文字(保留備查):
@@ -1006,9 +1019,17 @@ let rng = 'all', aYear = null;
 // ── 顯示目前的 Client ID ──
 if (CLIENT_ID) document.getElementById('clientIdInput').value = CLIENT_ID;
 
+function showLoginErr(msg) {
+  const el = document.getElementById('loginErr');
+  if (!el) return;
+  el.textContent = msg;
+  el.style.display = 'block';
+  setTimeout(() => { el.style.display = 'none'; }, 5000);
+}
+
 function saveClientId() {
   const v = document.getElementById('clientIdInput').value.trim();
-  if (!v) return alert('請輸入 Client ID');
+  if (!v) { showLoginErr('請輸入 Client ID'); return; }
   localStorage.setItem('bs_client_id', v);
   CLIENT_ID = v;
   location.reload();
@@ -1018,7 +1039,7 @@ function saveClientId() {
 // Google 登入
 // ════════════════════════════════════════════
 function signIn() {
-  if (!CLIENT_ID) { alert('請先設定 OAuth Client ID'); return; }
+  if (!CLIENT_ID) { showLoginErr('請先設定 OAuth Client ID'); return; }
   const client = google.accounts.oauth2.initTokenClient({
     client_id: CLIENT_ID,
     scope: SCOPES,
@@ -1082,10 +1103,10 @@ async function gFetch(url) {
 
 // ── 找資料夾下所有 Balance Sheet 試算表 ──
 async function findFiles() {
-  // 只載入 2022~2027 年的檔案，減少 loading 時間
+  // 只載入 2022~2026 年的檔案，減少 loading 時間
   // 2021 以前的歷史資料格式較舊，解析容易出錯且拖慢速度
   const START_YEAR = 2022;
-  const END_YEAR = 2027;
+  const END_YEAR = 2026;
   const q = encodeURIComponent(`title contains 'Balance Sheet' and '${FOLDER_ID}' in parents and mimeType='application/vnd.google-apps.spreadsheet' and trashed=false`);
   const data = await gFetch(`https://www.googleapis.com/drive/v2/files?q=${q}&maxResults=50&fields=items(id,title)`);
   const all = data.items || [];
@@ -1117,16 +1138,10 @@ async function readSpreadsheet(fileId) {
 
 // ── 解析一個月份分頁 ──
 function parseSheet(rows, sheetName) {
-  // 分頁名稱應為 6 碼數字，如 202603
+  // 分頁名稱應為 6 碼數字，如 202607，直接對應為當月（2026 年 7 月）的資料
   const monthMatch = sheetName.match(/(\d{6})/);
   if (!monthMatch) return null;
-  // 分頁月份是「下個月」：202604 分頁是在 3/31 或 4/1 建立，放的是 3 月底的結算。
-  // 所以實際結算月份 = 分頁月份 - 1 個月（202701 → 202612，202601 → 202512）。
-  const tabYear = parseInt(monthMatch[1].slice(0, 4), 10);
-  const tabMon  = parseInt(monthMatch[1].slice(4, 6), 10);
-  const month = tabMon === 1
-    ? `${tabYear - 1}12`
-    : `${tabYear}${String(tabMon - 1).padStart(2, '0')}`;
+  const month = monthMatch[1];
 
   const getVal = (keyword, rows) => {
     for (const row of rows) {
