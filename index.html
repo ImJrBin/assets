@@ -1103,19 +1103,18 @@ async function gFetch(url) {
 
 // ── 找資料夾下所有 Balance Sheet 試算表 ──
 async function findFiles() {
-  // 只載入 2022~2026 年的檔案，減少 loading 時間
+  // 從 2022 年開始載入，減少 loading 時間（不設上限，新年度的檔案會自動讀進來）
   // 2021 以前的歷史資料格式較舊，解析容易出錯且拖慢速度
   const START_YEAR = 2022;
-  const END_YEAR = 2026;
   const q = encodeURIComponent(`title contains 'Balance Sheet' and '${FOLDER_ID}' in parents and mimeType='application/vnd.google-apps.spreadsheet' and trashed=false`);
   const data = await gFetch(`https://www.googleapis.com/drive/v2/files?q=${q}&maxResults=50&fields=items(id,title)`);
   const all = data.items || [];
-  // 過濾出 START_YEAR~END_YEAR 年的檔案
+  // 過濾出 START_YEAR（含）以後的檔案
   return all.filter(f => {
     const m = f.title.match(/(\d{4})/);
     if (!m) return false;
     const y = parseInt(m[1]);
-    return y >= START_YEAR && y <= END_YEAR;
+    return y >= START_YEAR;
   });
 }
 
